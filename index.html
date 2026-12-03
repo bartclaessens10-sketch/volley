@@ -13,11 +13,12 @@
   <div class="speler" id="speler">
     <div class="boven">
       <span class="tnaam" id="tnaam">Training</span>
+      <span class="klaar nog" id="klaar"></span>
       <span class="teller" id="teller"></span>
       <a href="kies.html" title="Filmpjes kiezen">Kiezen</a>
     </div>
     <div class="scherm" id="scherm"><div class="geen">Even laden…</div></div>
-    <div class="oefening" id="oefening"><div class="naam"></div><div class="maker"></div></div>
+    <div class="oefening" id="oefening"></div>
     <div class="bediening">
       <button id="terug" aria-label="Vorig filmpje">‹</button>
       <button id="verder" class="verder">Volgende ›</button>
@@ -30,6 +31,22 @@
     const $ = id => document.getElementById(id);
     let reeks = [];      // de filmpjes van de training, in volgorde
     let nu = 0;
+    let geluid = false;  // zet je het geluid aan, dan blijft het aan bij het volgende filmpje
+
+    function fiche(f, vorige) {
+      const el = V.el;
+      const { erbij, weg } = V.ombouw(vorige, f);
+      const ombouw = [erbij.length ? 'Klaarzetten: ' + erbij.join(', ') : '', weg.length ? 'Weg: ' + weg.join(', ') : ''].filter(Boolean).join(' · ');
+      const soorten = (f.labels || []).filter(x => x.toLowerCase() !== 'van vik');
+      const niveau = V.NIVEAUS[Math.max(0, Math.min(3, parseInt(f.niveau, 10) || 0))];
+      $('oefening').replaceChildren(
+        ombouw ? el('div', { class: 'ombouw-gsm' }, ombouw) : null,
+        el('div', { class: 'naam' }, V.naamVan(f)),
+        el('div', { class: 'maker' }, [niveau, soorten.join(', '), V.attributenVan(f).join(', ')].filter(Boolean).join(' · ') || V.bronNaam[V.bronVan(f)]),
+        f.uitleg ? el('div', { class: 'uitleg' }, f.uitleg) : null,
+        f.uitbreidingen ? el('div', { class: 'uitbr' }, el('strong', {}, 'Uitbreidingen'), el('div', {}, f.uitbreidingen)) : null);
+      $('oefening').scrollTop = 0;
+    }
 
     function toon() {
       const f = reeks[nu];
@@ -37,9 +54,28 @@
       $('terug').disabled = nu === 0;
       $('verder').disabled = nu === reeks.length - 1;
       $('verder').textContent = nu === reeks.length - 1 ? 'Laatste' : 'Volgende ›';
-      $('oefening').querySelector('.naam').textContent = V.naamVan(f);
-      $('oefening').querySelector('.maker').textContent = [(f.labels || []).join(', '), V.bronNaam[f.bron], f.maker].filter(Boolean).join(' · ');
+      fiche(f, nu ? reeks[nu - 1] : null);
       const adres = V.speler(f);
+      const scherm = $('scherm');
+      scherm.replaceChildren();
+      const dit = nu;
+      if (f.kopie) {
+        scherm.append(V.el('div', { class: 'geen' }, 'Even laden…'));
+        V.kopie(f).then(url => {
+          if (dit !== nu) return;
+          if (url) {
+            const v = V.el('video', { src: url, controls: true, autoplay: true, loop: true, playsinline: true });
+            v.muted = !geluid;
+            v.onvolumechange = () => { geluid = !v.muted; };
+            scherm.replaceChildren(v);
+            v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+          } else speelVanBron(f, adres);
+        });
+      } else speelVanBron(f, adres);
+      try { sessionStorage.setItem('volley.nu', String(nu)); } catch (e) {}
+    }
+
+    function speelVanBron(f, adres) {
       const scherm = $('scherm');
       scherm.replaceChildren();
       if (adres) {
@@ -52,7 +88,18 @@
         scherm.append(V.el('div', { class: 'geen' }, 'Dit filmpje kan ik hier niet tonen. ',
           V.el('a', { href: f.link, target: '_blank', rel: 'noopener' }, 'Open het in de app')));
       }
-      try { sessionStorage.setItem('volley.nu', String(nu)); } catch (e) {}
+    }
+
+    // Thuis, met internet: alle filmpjes van de training op de gsm zetten, zodat ze in de zaal meteen spelen.
+    async function zetKlaar() {
+      const metKopie = reeks.filter(f => f.kopie);
+      const tel = async () => {
+        const n = (await V.opToestel(metKopie.map(f => f.id))).length;
+        $('klaar').textContent = metKopie.length ? `${n} van ${metKopie.length} op je gsm` : '';
+        $('klaar').className = 'klaar' + (n < metKopie.length ? ' nog' : '');
+      };
+      await tel();
+      await Promise.all(metKopie.map(f => V.kopie(f).then(tel)));
     }
 
     function ga(stap) {
@@ -109,10 +156,12 @@
       try { bewaard = +sessionStorage.getItem('volley.nu') || 0; } catch (e) {}
       nu = Math.min(bewaard, reeks.length - 1);
       toon();
+      zetKlaar();
     }
 
     (async () => {
       if (!V.gekoppeld()) { location.href = 'instellen.html'; return; }
+      V.vraagBlijvend();
       houdWakker();
       V.wachtrij.verstuur();
       const oud = V.laatsteLijst();

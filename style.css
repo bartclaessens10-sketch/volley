@@ -147,8 +147,72 @@ body.spelen { overflow: hidden; }
 }
 
 .raster {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 16px; align-items: start;
 }
+.kaart .beeld video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+
+/* de fiche van een oefening */
+.fiche { display: flex; flex-direction: column; gap: 6px; }
+.fiche .kop { color: var(--zacht); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.fiche .uitleg { margin: 0; font-size: 14px; color: var(--tekst); }
+.fiche textarea, .lichtbak textarea {
+  width: 100%; background: var(--kaart-2); border: 1px solid transparent; border-radius: 8px;
+  padding: 7px 9px; font: inherit; font-size: 14px; color: var(--tekst); resize: vertical;
+}
+.fiche textarea:focus { outline: none; border-color: var(--blauw); }
+.uitbr { font-size: 14px; background: var(--kaart-2); border-radius: 8px; padding: 7px 9px; white-space: pre-line; }
+.uitbr strong { display: block; font-size: 12px; color: var(--geel); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+.fiche-knoppen { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fiche .voorstel { font-size: 12px; color: var(--geel); font-weight: 700; }
+.fiche .niveaus { display: flex; gap: 4px; }
+.chip.attr { border-color: var(--geel-donker); color: var(--geel); }
+.chip.niveau { font-weight: 700; }
+.chip.niveau.n1 { border-color: var(--groen); color: var(--groen); }
+.chip.niveau.n2 { border-color: var(--blauw); color: var(--blauw); }
+.chip.niveau.n3 { border-color: var(--rood); color: var(--rood); }
+.chip.niveau.aan.n1 { background: var(--groen); color: #052b1b; }
+.chip.niveau.aan.n2 { background: var(--blauw); color: #fff; }
+.chip.niveau.aan.n3 { background: var(--rood); color: #2b0505; }
+span.chip.niveau.n1 { background: rgba(61, 220, 151, .15); }
+span.chip.niveau.n2 { background: rgba(77, 148, 255, .15); }
+span.chip.niveau.n3 { background: rgba(255, 107, 107, .15); }
+.knop.klein { padding: 6px 12px; font-size: 14px; }
+
+/* ombouw tussen twee oefeningen in de training */
+.training .ombouw {
+  font-size: 12px; color: var(--geel); padding: 0 10px; margin: 2px 0 -2px;
+}
+.training .ombouw::before { content: "⇄ "; }
+
+/* groot bekijken */
+.lichtbak {
+  position: fixed; inset: 0; z-index: 50; background: rgba(5, 10, 20, .88);
+  display: grid; place-items: center; padding: 20px;
+}
+.groot-binnen {
+  display: grid; grid-template-columns: auto minmax(240px, 360px); gap: 20px; align-items: start;
+  max-height: calc(100dvh - 40px);
+}
+.groot-beeld video { max-height: calc(100dvh - 40px); max-width: 60vw; border-radius: 12px; background: #000; display: block; }
+.groot-tekst { display: flex; flex-direction: column; gap: 10px; overflow: auto; max-height: calc(100dvh - 120px); }
+.groot-tekst h2 { margin: 0; font-size: 22px; }
+.groot-tekst p { margin: 0; }
+.groot-tekst .meta { color: var(--zacht); font-size: 14px; }
+.groot-binnen > .knop { grid-column: 2; justify-self: start; }
+
+/* afspelen: de kopie en de fiche onder het filmpje */
+.scherm video {
+  border-radius: 12px; background: #000; height: 100%; max-height: 100%; max-width: 100%; aspect-ratio: 9 / 16; object-fit: contain;
+}
+.oefening .ombouw-gsm {
+  display: inline-block; background: var(--geel); color: #1a1300; font-weight: 800; font-size: 15px;
+  border-radius: 10px; padding: 4px 10px; margin-bottom: 6px;
+}
+.oefening .uitleg { font-size: 15px; margin-top: 4px; }
+.oefening .uitbr { margin-top: 6px; }
+.oefening { max-height: 32dvh; overflow: auto; }
+.speler .boven .klaar { color: var(--groen); font-size: 13px; white-space: nowrap; }
+.speler .boven .klaar.nog { color: var(--zacht); }
 .kaart {
   background: var(--kaart); border: 1px solid var(--lijn); border-radius: var(--rond);
   overflow: hidden; display: flex; flex-direction: column;
@@ -219,5 +283,8 @@ body.spelen { overflow: hidden; }
 @media (max-width: 860px) {
   .kiezen { grid-template-columns: 1fr; padding: 12px 16px; }
   .training { position: static; max-height: none; order: -1; }
-  .raster { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .raster { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+  .groot-binnen { grid-template-columns: 1fr; }
+  .groot-beeld video { max-width: 100%; max-height: 60dvh; }
+  .groot-binnen > .knop { grid-column: 1; }
 }

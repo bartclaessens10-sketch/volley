@@ -20,10 +20,12 @@
       <div class="filters" id="filters">
         <button data-f="week" class="nu">Deze week</button>
         <button data-f="alles">Alles</button>
+        <button data-f="nakijken" title="Fiches die Vik invulde en die je nog niet bekeek">Na te kijken</button>
         <button data-f="verborgen">Verborgen</button>
         <span class="aantal" id="aantal"></span>
       </div>
       <div class="filters soorten" id="soorten"></div>
+      <div class="filters soorten" id="niveaus"></div>
       <div class="raster" id="raster"><div class="melding">Even laden…</div></div>
     </section>
 
@@ -31,7 +33,7 @@
       <input class="tnaam" id="tnaam" aria-label="Naam van de training">
       <ol id="lijst"></ol>
       <div class="rij">
-        <button class="knop" id="orden" title="Zet de training in de juiste volgorde volgens de kernwoorden">Orden: opwarming eerst, game-like laatst</button>
+        <button class="knop" id="orden" title="Opwarming eerst, game-like laatst; binnen elke soort van eenvoudig naar moeilijk, en zo weinig mogelijk ombouwen">Orden: eenvoudig naar moeilijk, weinig ombouwen</button>
       </div>
       <div class="rij">
         <button class="knop geel groot" id="zet">Zet op mijn gsm</button>
@@ -44,9 +46,18 @@
   </main>
   <p class="onder" id="onder"></p>
 
+  <div class="lichtbak" id="groot" hidden>
+    <div class="groot-binnen">
+      <div class="groot-beeld" id="groot-beeld"></div>
+      <div class="groot-tekst" id="groot-tekst"></div>
+      <button class="knop" id="groot-dicht">Sluiten</button>
+    </div>
+  </div>
+
   <script src="app.js"></script>
   <script>
     V.registreer();
+    V.vraagBlijvend();
     const $ = id => document.getElementById(id);
     const el = V.el;
 
@@ -55,14 +66,20 @@
     let filter = 'week';
     let opgeslagen = true;   // is wat links staat ook wat op de gsm staat?
     let soort = '';          // filter op kernwoord
+    let niveauFilter = 0;    // 0 = alle niveaus
 
-    // Kernwoorden: de vaste eerst, daarna wat Bart er zelf bij typte.
+    // ---------- kernwoorden (soort) ----------
     const BASIS = ['Opwarming', 'Onderhands', 'Bovenhands', 'Opslag', 'Game-like'];
     const labelsVan = f => Array.isArray(f.labels) ? f.labels : [];
     const heeft = (f, l) => labelsVan(f).some(x => x.toLowerCase() === l.toLowerCase());
     function alleLabels() {
       const uit = BASIS.slice();
       filmpjes.forEach(f => labelsVan(f).forEach(l => { if (!uit.some(x => x.toLowerCase() === l.toLowerCase())) uit.push(l); }));
+      return uit;
+    }
+    function alleAttributen() {
+      const uit = V.ATTRIBUTEN.slice();
+      filmpjes.forEach(f => V.attributenVan(f).forEach(a => { if (!uit.some(x => x.toLowerCase() === a.toLowerCase())) uit.push(a); }));
       return uit;
     }
     // Plaats in de training: opwarming vooraan, game-like achteraan, de rest ertussen.
@@ -75,6 +92,8 @@
       if (l.includes('opslag')) return 3;
       return 4;
     }
+    const niveauVan = f => Math.max(0, Math.min(3, parseInt(f.niveau, 10) || 0));
+    const isVoorstel = f => !f.nagekeken && !!(f.uitleg || niveauVan(f) || V.attributenVan(f).length || f.uitbreidingen);
 
     const perId = () => Object.fromEntries(filmpjes.map(f => [f.id, f]));
     const vandaag = () => 'Training ' + V.datum(new Date().toISOString(), true);
@@ -82,15 +101,17 @@
     // ---------- de filmpjes ----------
 
     const sterrenVan = f => Math.max(0, Math.min(5, parseInt(f.sterren, 10) || 0));
-    // Beste eerst, daarna de nieuwste.
-    const sorteer = l => l.slice().sort((a, b) => sterrenVan(b) - sterrenVan(a) || String(b.bewaard).localeCompare(String(a.bewaard)));
+    // Van eenvoudig naar moeilijk (zonder niveau achteraan), dan de beste, dan de nieuwste.
+    const sorteer = l => l.slice().sort((a, b) =>
+      (niveauVan(a) || 9) - (niveauVan(b) || 9) || sterrenVan(b) - sterrenVan(a) || String(b.bewaard).localeCompare(String(a.bewaard)));
 
     function zichtbaar() {
       const week = Date.now() - 7 * 864e5;
-      const metSoort = l => soort ? l.filter(f => heeft(f, soort)) : l;
-      if (filter === 'verborgen') return metSoort(filmpjes.filter(f => f.verborgen));
-      const actief = metSoort(filmpjes.filter(f => !f.verborgen));
+      const met = l => l.filter(f => (!soort || heeft(f, soort)) && (!niveauFilter || niveauVan(f) === niveauFilter));
+      if (filter === 'verborgen') return met(filmpjes.filter(f => f.verborgen));
+      const actief = met(filmpjes.filter(f => !f.verborgen));
       if (filter === 'week') return actief.filter(f => new Date(f.bewaard).getTime() >= week);
+      if (filter === 'nakijken') return actief.filter(isVoorstel);
       return actief;
     }
 
@@ -118,36 +139,131 @@
       };
       bar.append(knop('Alle soorten', ''));
       alleLabels().forEach(l => bar.append(knop(l, l)));
+
+      const nb = $('niveaus');
+      nb.replaceChildren();
+      [0, 1, 2, 3].forEach(n => {
+        const b = el('button', { class: niveauFilter === n ? 'nu' : '' }, n ? V.NIVEAUS[n] : 'Alle niveaus');
+        b.onclick = () => { niveauFilter = niveauFilter === n ? 0 : n; tekenRaster(); };
+        nb.append(b);
+      });
     }
 
-    // Voorvertoning: een filmpje speelt zonder geluid zodra het in beeld komt, en stopt als het uit beeld gaat.
+    // Het filmpje speelt zonder geluid zodra het in beeld komt, en stopt als het uit beeld gaat.
     const kijker = 'IntersectionObserver' in window ? new IntersectionObserver(items => {
       items.forEach(it => { if (it.isIntersecting) it.target._laad(); else it.target._los(); });
-    }, { rootMargin: '120px 0px', threshold: 0.25 }) : null;
+    }, { rootMargin: '300px 0px', threshold: 0.01 }) : null;
+
+    function beeldVan(f) {
+      const adres = V.speler(f, { auto: true });
+      const bron = V.bronVan(f);
+      const bronEl = () => el('span', { class: 'bron' }, V.bronNaam[bron] || 'Link');
+      const beeld = el('div', { class: 'beeld' });
+      let video = null;
+      let geenKopie = !f.kopie;
+
+      const rust = () => {
+        if (f.kopie && !geenKopie) return [el('div', { class: 'leeg' }, 'Even laden…'), bronEl()];
+        return [
+          f.beeld ? el('img', { src: f.beeld, alt: '', loading: 'lazy', onerror: e => e.target.remove() }) : el('div', { class: 'leeg' }, f.maker || V.bronNaam[bron] || 'Link'),
+          bronEl(),
+          el('span', { class: 'speel' }, adres ? '▶' : '↗')
+        ];
+      };
+      beeld.replaceChildren(...rust());
+
+      beeld._laad = async () => {
+        if (f.kopie && !geenKopie) {
+          if (video) { video.play().catch(() => {}); return; }
+          const url = await V.kopie(f);
+          if (url) {
+            video = el('video', { src: url, muted: true, loop: true, playsinline: true, autoplay: true, preload: 'auto' });
+            video.muted = true;
+            beeld.replaceChildren(video, bronEl());
+            video.play().catch(() => {});
+            return;
+          }
+          geenKopie = true;
+          beeld.replaceChildren(...rust());
+        }
+        if (!adres || beeld.querySelector('iframe')) return;
+        beeld.replaceChildren(el('iframe', { src: adres, allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true, title: V.naamVan(f), loading: 'lazy' }), bronEl());
+      };
+      beeld._los = () => {
+        if (video) { video.pause(); return; }
+        if (beeld.querySelector('iframe')) beeld.replaceChildren(...rust());
+      };
+      beeld.onclick = () => {
+        if (video) { toonGroot(f, video.src); return; }
+        if (!adres) { window.open(f.link, '_blank', 'noopener'); return; }
+        beeld._laad();
+      };
+      if (kijker && (adres || f.kopie)) kijker.observe(beeld);
+      return beeld;
+    }
+
+    // Groot bekijken, met geluid.
+    function toonGroot(f, url) {
+      const v = el('video', { src: url, controls: true, autoplay: true, loop: true, playsinline: true });
+      $('groot-beeld').replaceChildren(v);
+      const t = $('groot-tekst');
+      t.replaceChildren(
+        el('h2', {}, V.naamVan(f)),
+        el('div', { class: 'meta' }, [V.NIVEAUS[niveauVan(f)], labelsVan(f).filter(x => x.toLowerCase() !== 'van vik').join(', '), V.attributenVan(f).join(', ')].filter(Boolean).join(' · ')),
+        f.uitleg ? el('p', {}, f.uitleg) : null,
+        f.uitbreidingen ? el('div', { class: 'uitbr' }, el('strong', {}, 'Uitbreidingen'), el('div', {}, f.uitbreidingen)) : null);
+      $('groot').hidden = false;
+    }
+    function sluitGroot() { $('groot').hidden = true; $('groot-beeld').replaceChildren(); }
+    $('groot-dicht').onclick = sluitGroot;
+    $('groot').onclick = e => { if (e.target === $('groot')) sluitGroot(); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('groot').hidden) sluitGroot(); });
+
+    // Een veld bewaren; wie iets aanpast, heeft de fiche bekeken.
+    async function bewaarVeld(f, velden, fout) {
+      Object.assign(f, velden);
+      if (!f.nagekeken) { f.nagekeken = true; velden = { ...velden, nagekeken: true }; }
+      try { await V.wijzig(f.id, velden); } catch (e) { status(fout || 'Dat is niet bewaard. Probeer opnieuw.', true); }
+    }
+
+    // Kies-knopjes (soort of attributen), met + voor een eigen woord.
+    function keuzes(alle, gekozenNu, zet, plusTekst) {
+      const box = el('div', { class: 'labels' });
+      const teken = () => {
+        box.replaceChildren();
+        alle().forEach(l => {
+          const aan = gekozenNu().some(x => x.toLowerCase() === l.toLowerCase());
+          const b = el('button', { class: 'chip' + (aan ? ' aan' : ''), type: 'button' }, l);
+          b.onclick = () => { zet(l, !aan); teken(); };
+          box.append(b);
+        });
+        const plus = el('button', { class: 'chip plus', type: 'button', title: plusTekst }, '+');
+        plus.onclick = () => {
+          const inp = el('input', { class: 'chip-in', placeholder: plusTekst, maxlength: '30' });
+          let klaar = false;
+          const af = () => {
+            if (klaar) return;
+            klaar = true;
+            const t = inp.value.trim();
+            if (t) zet(t, true);
+            teken();
+          };
+          inp.onkeydown = e => { if (e.key === 'Enter') af(); if (e.key === 'Escape') { inp.value = ''; af(); } };
+          inp.onblur = af;
+          plus.replaceWith(inp);
+          inp.focus();
+        };
+        box.append(plus);
+      };
+      teken();
+      return box;
+    }
 
     function kaart(f) {
-      const adres = V.speler(f, { auto: true });
-      const bron = () => el('span', { class: 'bron' }, V.bronNaam[f.bron] || 'Link');
-      const rust = () => [
-        f.beeld ? el('img', { src: f.beeld, alt: '', loading: 'lazy', onerror: e => e.target.remove() }) : el('div', { class: 'leeg' }, f.maker || V.bronNaam[f.bron] || 'Link'),
-        bron(),
-        el('span', { class: 'speel' }, adres ? '▶' : '↗')
-      ];
-      const beeld = el('div', { class: 'beeld', title: adres ? '' : 'Open het filmpje' }, ...rust());
-      beeld._laad = () => {
-        if (!adres || beeld.querySelector('iframe')) return;
-        beeld.replaceChildren(el('iframe', { src: adres, allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true, title: V.naamVan(f), loading: 'lazy' }), bron());
-      };
-      beeld._los = () => { if (beeld.querySelector('iframe')) beeld.replaceChildren(...rust()); };
-      beeld.onclick = () => { if (!adres) { window.open(f.link, '_blank', 'noopener'); return; } beeld._laad(); };
-      if (kijker && adres) kijker.observe(beeld);
+      const beeld = beeldVan(f);
 
       const naam = el('input', { class: 'naam', value: f.naam || '', placeholder: 'Geef het een naam', 'aria-label': 'Naam van de oefening' });
-      naam.onchange = async () => {
-        f.naam = naam.value.trim();
-        tekenLijst();
-        try { await V.wijzig(f.id, { naam: f.naam }); } catch (e) { status('De naam is niet bewaard. Probeer opnieuw.', true); }
-      };
+      naam.onchange = () => { bewaarVeld(f, { naam: naam.value.trim() }, 'De naam is niet bewaard. Probeer opnieuw.'); tekenLijst(); };
       naam.onkeydown = e => { if (e.key === 'Enter') naam.blur(); };
 
       // sterren: hoe goed vind je de oefening? Nog eens op dezelfde ster klikken haalt ze weg.
@@ -157,64 +273,73 @@
         const n = sterrenVan(f);
         for (let i = 1; i <= 5; i++) {
           const b = el('button', { type: 'button', class: i <= n ? 'aan' : '', 'aria-label': i === 1 ? '1 ster' : i + ' sterren' }, '★');
-          b.onclick = async () => {
-            f.sterren = sterrenVan(f) === i ? 0 : i;
-            tekenSterren();
-            try { await V.wijzig(f.id, { sterren: f.sterren }); } catch (e) { status('De sterren zijn niet bewaard. Probeer opnieuw.', true); }
-          };
+          b.onclick = () => { bewaarVeld(f, { sterren: sterrenVan(f) === i ? 0 : i }, 'De sterren zijn niet bewaard.'); tekenSterren(); };
           sterren.append(b);
         }
       };
       tekenSterren();
 
-      // kernwoorden: wat aan staat; met ✎ pas je ze aan. Zonder kernwoord staan alle keuzes meteen open.
-      const chips = el('div', { class: 'labels' });
-      let bewerk = !labelsVan(f).some(x => x.toLowerCase() !== 'van vik');
-      const tekenChips = () => {
-        chips.replaceChildren();
+      // De fiche: eerst wat erop staat; met "Fiche aanpassen" kan je alles kiezen en schrijven.
+      const fiche = el('div', { class: 'fiche' });
+      let bewerk = false;
+      const tekenFiche = () => {
+        fiche.replaceChildren();
+        fiche.classList.toggle('bewerk', bewerk);
         if (!bewerk) {
-          labelsVan(f).forEach(l => chips.append(el('span', { class: 'chip aan vast' }, l)));
-          const pen = el('button', { class: 'chip plus', type: 'button', title: 'Kernwoorden aanpassen' }, '✎');
-          pen.onclick = () => { bewerk = true; tekenChips(); };
-          chips.append(pen);
+          const soorten = labelsVan(f).filter(x => x.toLowerCase() !== 'van vik');
+          const rij = el('div', { class: 'labels' });
+          if (niveauVan(f)) rij.append(el('span', { class: 'chip niveau n' + niveauVan(f) }, V.NIVEAUS[niveauVan(f)]));
+          soorten.forEach(l => rij.append(el('span', { class: 'chip aan vast' }, l)));
+          V.attributenVan(f).forEach(a => rij.append(el('span', { class: 'chip attr vast' }, a)));
+          if (rij.children.length) fiche.append(rij);
+          if (f.uitleg) fiche.append(el('p', { class: 'uitleg' }, f.uitleg));
+          if (f.uitbreidingen) fiche.append(el('div', { class: 'uitbr' }, el('strong', {}, 'Uitbreidingen'), el('div', {}, f.uitbreidingen)));
+          const onder = el('div', { class: 'fiche-knoppen' });
+          if (isVoorstel(f)) {
+            onder.append(el('span', { class: 'voorstel' }, 'Voorstel van Vik'));
+            const ok = el('button', { class: 'chip plus', type: 'button', title: 'De fiche klopt' }, 'Klopt ✓');
+            ok.onclick = () => { bewaarVeld(f, {}); tekenFiche(); };
+            onder.append(ok);
+          }
+          const pen = el('button', { class: 'chip plus', type: 'button' }, rij.children.length || f.uitleg ? '✎ Fiche aanpassen' : '✎ Fiche invullen');
+          pen.onclick = () => { bewerk = true; tekenFiche(); };
+          onder.append(pen);
+          fiche.append(onder);
           return;
         }
-        alleLabels().forEach(l => {
-          const aan = heeft(f, l);
-          const b = el('button', { class: 'chip' + (aan ? ' aan' : ''), type: 'button' }, l);
-          b.onclick = () => zetLabel(l, !aan);
-          chips.append(b);
+        // niveau
+        const nv = el('div', { class: 'niveaus' });
+        [1, 2, 3].forEach(n => {
+          const b = el('button', { type: 'button', class: 'chip niveau n' + n + (niveauVan(f) === n ? ' aan' : '') }, V.NIVEAUS[n]);
+          b.onclick = () => { bewaarVeld(f, { niveau: niveauVan(f) === n ? 0 : n }); tekenFiche(); };
+          nv.append(b);
         });
-        const plus = el('button', { class: 'chip plus', type: 'button', title: 'Eigen kernwoord' }, '+');
-        plus.onclick = () => {
-          const inp = el('input', { class: 'chip-in', placeholder: 'Kernwoord', maxlength: '30' });
-          let klaar = false;
-          const af = () => {
-            if (klaar) return;
-            klaar = true;
-            const t = inp.value.trim();
-            if (t) zetLabel(t, true); else tekenChips();
-          };
-          inp.onkeydown = e => { if (e.key === 'Enter') af(); if (e.key === 'Escape') { inp.value = ''; af(); } };
-          inp.onblur = af;
-          plus.replaceWith(inp);
-          inp.focus();
+        fiche.append(el('div', { class: 'kop' }, 'Niveau'), nv);
+        fiche.append(el('div', { class: 'kop' }, 'Soort'), keuzes(alleLabels, () => labelsVan(f), (l, aan) => {
+          const nu = labelsVan(f).filter(x => x.toLowerCase() !== l.toLowerCase());
+          if (aan) nu.push(l);
+          bewaarVeld(f, { labels: nu }, 'De soort is niet bewaard.');
+          tekenLijst(); tekenSoorten();
+        }, 'Soort'));
+        fiche.append(el('div', { class: 'kop' }, 'Attributen'), keuzes(alleAttributen, () => V.attributenVan(f), (a, aan) => {
+          const nu = V.attributenVan(f).filter(x => x.toLowerCase() !== a.toLowerCase());
+          if (aan) nu.push(a);
+          bewaarVeld(f, { attributen: nu }, 'De attributen zijn niet bewaard.');
+          tekenLijst();
+        }, 'Attribuut'));
+        const vak = (k, titel, hint) => {
+          const t = el('textarea', { rows: k === 'uitleg' ? 2 : 3, placeholder: hint });
+          t.value = f[k] || '';
+          t.onchange = () => bewaarVeld(f, { [k]: t.value.trim() });
+          return [el('div', { class: 'kop' }, titel), t];
         };
-        chips.append(plus);
-        if (labelsVan(f).length) {
-          const ok = el('button', { class: 'chip plus', type: 'button', title: 'Klaar' }, '✓');
-          ok.onclick = () => { bewerk = false; tekenChips(); };
-          chips.append(ok);
-        }
+        fiche.append(...vak('uitleg', 'Wat gebeurt er', 'In een zin: hoe de oefening loopt'));
+        fiche.append(...vak('uitbreidingen', 'Uitbreidingen', 'Hoe maak je het moeilijker of makkelijker? Wat kan je erbij doen?'));
+        const klaar = el('button', { class: 'knop klein', type: 'button' }, 'Klaar');
+        klaar.onclick = () => { document.activeElement && document.activeElement.blur(); bewerk = false; setTimeout(tekenFiche, 0); };
+        fiche.append(el('div', { class: 'fiche-knoppen' }, klaar));
       };
-      const zetLabel = async (l, aan) => {
-        const nu = labelsVan(f).filter(x => x.toLowerCase() !== l.toLowerCase());
-        if (aan) nu.push(l);
-        f.labels = nu;
-        tekenChips(); tekenLijst(); tekenSoorten();
-        try { await V.wijzig(f.id, { labels: f.labels }); } catch (e) { status('Het kernwoord is niet bewaard. Probeer opnieuw.', true); }
-      };
-      tekenChips();
+      tekenFiche();
 
       const zit = gekozen.includes(f.id);
       const voeg = el('button', { class: 'knop' + (zit ? '' : ' geel') }, zit ? 'Erin ✓' : '+ In training');
@@ -229,7 +354,7 @@
         el('div', { class: 'info' },
           naam,
           sterren,
-          chips,
+          fiche,
           el('div', { class: 'meta' }, [f.maker, 'bewaard ' + V.datum(f.bewaard, true)].filter(Boolean).join(' · ')),
           el('div', { class: 'knoppen' }, voeg, verberg)));
       verberg.onclick = async () => {
@@ -256,13 +381,14 @@
       if (!lijst.length) {
         const leeg = filter === 'week' && filmpjes.some(f => !f.verborgen)
           ? 'Deze week heb je nog niets bewaard. Kijk bij Alles.'
-          : soort ? 'Geen filmpjes met het kernwoord ' + soort + '.'
-          : filter === 'verborgen' ? 'Niets verborgen.' : 'Nog geen filmpjes. Tik in Instagram of TikTok op Delen en kies Volley.';
+          : filter === 'nakijken' ? 'Alles is nagekeken.'
+          : (soort || niveauFilter) ? 'Geen filmpjes met deze keuze.'
+          : filter === 'verborgen' ? 'Niets verborgen.' : 'Nog geen filmpjes. Tik in Instagram, TikTok of Facebook op Delen en kies Volley.';
         raster.append(el('div', { class: 'melding' }, leeg));
         return;
       }
       if (soort || filter === 'verborgen') { lijst.forEach(f => raster.append(kaart(f))); return; }
-      // Per soort, in de volgorde van een training; binnen elke soort de beste eerst.
+      // Per soort, in de volgorde van een training; binnen elke soort van eenvoudig naar moeilijk.
       const namen = {};
       const groepen = new Map();
       groepVolgorde().forEach(g => { namen[g.toLowerCase()] = g; groepen.set(g.toLowerCase(), []); });
@@ -301,6 +427,11 @@
 
     // ---------- de training ----------
 
+    const ombouwTekst = (vorige, deze) => {
+      const { erbij, weg } = V.ombouw(vorige, deze);
+      return [erbij.length ? 'Klaarzetten: ' + erbij.join(', ') : '', weg.length ? 'Weg: ' + weg.join(', ') : ''].filter(Boolean).join(' · ');
+    };
+
     let sleepId = null;
     function tekenLijst() {
       const p = perId();
@@ -312,15 +443,18 @@
       }
       gekozen.forEach((id, i) => {
         const f = p[id];
+        const ob = ombouwTekst(i ? p[gekozen[i - 1]] : null, f);
+        if (ob) ol.append(el('div', { class: 'ombouw' }, ob));
         const op = el('button', { title: 'Hoger', 'aria-label': 'Hoger' }, '↑');
         const neer = el('button', { title: 'Lager', 'aria-label': 'Lager' }, '↓');
         const weg = el('button', { title: 'Eruit', 'aria-label': 'Eruit' }, '✕');
         op.onclick = () => schuif(i, i - 1);
         neer.onclick = () => schuif(i, i + 1);
         weg.onclick = () => { gekozen.splice(i, 1); gewijzigd(); };
+        const klein = [V.NIVEAUS[niveauVan(f)], labelsVan(f).filter(x => x.toLowerCase() !== 'van vik').join(', '), V.attributenVan(f).join(', ')].filter(Boolean).join(' · ');
         const li = el('li', { draggable: 'true', 'data-id': id },
           el('span', { class: 'nr' }, String(i + 1)),
-          el('span', { class: 't' }, V.naamVan(f), el('small', {}, [labelsVan(f).join(', '), V.bronNaam[f.bron]].filter(Boolean).join(' · '))),
+          el('span', { class: 't' }, V.naamVan(f), el('small', {}, klein || V.bronNaam[V.bronVan(f)])),
           el('span', { class: 'mini' }, op, neer, weg));
         li.addEventListener('dragstart', e => { sleepId = id; li.classList.add('sleep'); e.dataTransfer.effectAllowed = 'move'; });
         li.addEventListener('dragend', () => { sleepId = null; li.classList.remove('sleep'); });
@@ -368,18 +502,36 @@
         await V.training(naam, gekozen);
         opgeslagen = true;
         const u = new Date();
-        status(`Staat op je gsm (${u.getHours()}u${String(u.getMinutes()).padStart(2, '0')}). Open Volley op je gsm.`);
+        status(`Staat op je gsm (${u.getHours()}u${String(u.getMinutes()).padStart(2, '0')}). Open Volley op je gsm, thuis, dan komen de filmpjes erop.`);
       } catch (e) {
         status('Niet gelukt. Is er internet? Probeer opnieuw.', true);
       }
       $('zet').disabled = !gekozen.length;
     };
 
+    // Ordenen: per soort in de volgorde van een training. Binnen een soort telkens de oefening
+    // die het minst ombouw vraagt, en bij gelijke ombouw de eenvoudigste eerst.
     $('orden').onclick = () => {
       const p = perId();
-      gekozen = gekozen.map((id, i) => [id, i])
-        .sort((a, b) => fase(p[a[0]]) - fase(p[b[0]]) || a[1] - b[1])
-        .map(x => x[0]);
+      const per = new Map();
+      gekozen.forEach(id => { const fz = fase(p[id]); if (!per.has(fz)) per.set(fz, []); per.get(fz).push(id); });
+      const uit = [];
+      [...per.keys()].sort((a, b) => a - b).forEach(fz => {
+        const rest = per.get(fz).slice();
+        while (rest.length) {
+          const vorige = uit.length ? p[uit[uit.length - 1]] : null;
+          const nv = vorige ? (niveauVan(vorige) || 2) : 0;
+          let beste = 0, score = Infinity;
+          rest.forEach((id, i) => {
+            const f = p[id];
+            const n = niveauVan(f) || 2;
+            const s = V.ombouwKost(vorige, f) * 2 + Math.max(0, nv - n) * 3 + n;
+            if (s < score) { score = s; beste = i; }
+          });
+          uit.push(rest.splice(beste, 1)[0]);
+        }
+      });
+      gekozen = uit;
       gewijzigd();
     };
 
@@ -430,16 +582,17 @@
     let bezigNieuw = false;
     async function kijkNieuw() {
       if (document.hidden || bezigNieuw) return;
-      if (document.activeElement && document.activeElement.matches('.raster input')) return; // niet storen tijdens het typen
+      if (document.activeElement && document.activeElement.matches('.raster input, .raster textarea')) return; // niet storen tijdens het typen
       bezigNieuw = true;
       try {
         const j = await V.lijst();
         const bekend = new Set(filmpjes.map(f => f.id));
         const nieuw = (j.filmpjes || []).filter(f => !bekend.has(f.id));
-        if (nieuw.length) {
-          filmpjes = nieuw.concat(filmpjes);
-          tekenRaster();
-        }
+        // Een kopie die intussen klaar is, telt ook mee.
+        const kopieNu = (j.filmpjes || []).filter(f => f.kopie && bekend.has(f.id) && !filmpjes.find(x => x.id === f.id).kopie);
+        kopieNu.forEach(f => { filmpjes.find(x => x.id === f.id).kopie = true; });
+        if (nieuw.length) filmpjes = nieuw.concat(filmpjes);
+        if (nieuw.length || kopieNu.length) tekenRaster();
       } catch (e) { /* volgende keer opnieuw */ }
       bezigNieuw = false;
     }

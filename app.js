@@ -43,8 +43,12 @@ const V = (() => {
     }
     m = link.match(/(?:youtube\.com\/(?:shorts\/|watch\?v=|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i);
     if (m) return { bron: 'youtube', embed: m[1], link: 'https://youtu.be/' + m[1], beeld: `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg` };
+    if (/(facebook\.com|fb\.watch)/i.test(link)) return { bron: 'facebook', embed: '', link: link.split('?')[0] };
     return { bron: 'link', embed: '', link };
   }
+
+  // Oudere filmpjes van Facebook staan nog als "link" in het blad.
+  const bronVan = f => (f.bron === 'link' && /(facebook\.com|fb\.watch)/i.test(f.link || '')) ? 'facebook' : f.bron;
 
   // Het adres van de speler die het filmpje rechtstreeks van Instagram, TikTok of YouTube toont.
   function speler(f, { auto = true } = {}) {
@@ -59,7 +63,86 @@ const V = (() => {
     return null;
   }
 
-  const bronNaam = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube', link: 'Link' };
+  const bronNaam = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube', facebook: 'Facebook', link: 'Link' };
+
+  // ---- de eigen kopie van een filmpje ----
+  // Het script geeft de kopie (een klein mp4-bestand) alleen met Barts sleutel.
+  // Wat binnen is, blijft op dit toestel bewaard (IndexedDB), zodat het ook zonder internet speelt.
+
+  const kast = (() => {
+    let db = null;
+    const open = () => db || (db = new Promise((ok, nok) => {
+      const r = indexedDB.open('volley', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kopie');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => nok(r.error);
+    }));
+    const doe = async (modus, fn) => {
+      const d = await open();
+      return new Promise((ok, nok) => {
+        const t = d.transaction('kopie', modus);
+        const req = fn(t.objectStore('kopie'));
+        t.oncomplete = () => ok(req ? req.result : undefined);
+        t.onerror = () => nok(t.error);
+        t.onabort = () => nok(t.error);
+      });
+    };
+    return {
+      lees: k => doe('readonly', s => s.get(k)).catch(() => null),
+      zet: (k, v) => doe('readwrite', s => s.put(v, k)).catch(() => null),
+      sleutels: () => doe('readonly', s => s.getAllKeys()).catch(() => [])
+    };
+  })();
+
+  const adressen = {};   // id -> blob-adres, zolang de pagina openstaat
+  const bezig = {};      // id -> belofte, zodat we niets twee keer ophalen
+  const rij = [];        // wat nog moet binnenkomen
+  let lopend = 0;
+  const TEGELIJK = 3;
+
+  function volgende() {
+    while (lopend < TEGELIJK && rij.length) {
+      const taak = rij.shift();
+      lopend++;
+      taak().finally(() => { lopend--; volgende(); });
+    }
+  }
+
+  function b64NaarBlob(b64, type) {
+    const s = atob(b64);
+    const a = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+    return new Blob([a], { type: type || 'video/mp4' });
+  }
+
+  // Geeft een adres om de kopie af te spelen, of null als er (nog) geen is.
+  function kopie(f) {
+    if (!f || !f.kopie || isDemo()) return Promise.resolve(null);
+    if (adressen[f.id]) return Promise.resolve(adressen[f.id]);
+    if (bezig[f.id]) return bezig[f.id];
+    bezig[f.id] = (async () => {
+      let blob = await kast.lees(f.id);
+      if (!blob) {
+        blob = await new Promise(ok => {
+          rij.push(async () => {
+            try {
+              const j = await vraag('haal', { id: f.id });
+              ok(j && j.data ? b64NaarBlob(j.data, j.type) : null);
+            } catch (e) { ok(null); }
+          });
+          volgende();
+        });
+        if (blob) kast.zet(f.id, blob);
+      }
+      if (!blob) { delete bezig[f.id]; return null; }
+      adressen[f.id] = URL.createObjectURL(blob);
+      return adressen[f.id];
+    })();
+    return bezig[f.id];
+  }
+
+  const opToestel = async ids => { const k = new Set(await kast.sleutels()); return ids.filter(id => k.has(id)); };
+  const vraagBlijvend = () => { try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {} };
 
   function naamVan(f) {
     if (f.naam) return f.naam;
@@ -134,6 +217,9 @@ const V = (() => {
         f('7296919673461902597', '@cameronperformance', '', 5),
         f('7173907357863316779', '@the_jumpstar', '', 12)
       ];
+      Object.assign(filmpjes[0], { labels: ['Onderhands'], niveau: 1, attributen: ['Kegels'], uitleg: 'Per twee: de een gooit aan, de ander past terug met gestrekte armen.', uitbreidingen: 'Moeilijker: aangooien naast de speler, zodat die moet verplaatsen.\nMakkelijker: eerst vangen, dan passen.' });
+      Object.assign(filmpjes[1], { labels: ['Opslag', 'Onderhands'], niveau: 2, attributen: ['Net', 'Ballenmand'], uitleg: 'Opslag over het net, aan de overkant ontvangen in golven.' });
+      Object.assign(filmpjes[2], { labels: ['Opwarming'], niveau: 1, attributen: [], nagekeken: true });
       return { filmpjes, trainingen: [] };
     },
     stand() {
@@ -191,8 +277,33 @@ const V = (() => {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
+  // ---- de fiche van een oefening ----
+
+  const NIVEAUS = ['', 'Eenvoudig', 'Gemiddeld', 'Moeilijk'];
+  const ATTRIBUTEN = ['Net', 'Kegels', 'Hoepels', 'Matjes', 'Bank', 'Muur', 'Ladder', 'Hesjes', 'Ballenmand'];
+  // Wat zwaar is om op te zetten of af te breken, telt zwaarder bij het ordenen.
+  const GEWICHT = { net: 3, bank: 2, matjes: 2, ladder: 2 };
+  const lijstOf = v => Array.isArray(v) ? v : String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+  const attributenVan = f => lijstOf(f && f.attributen);
+
+  // Wat er verandert tussen twee oefeningen: wat je klaarzet en wat je wegneemt.
+  function ombouw(vorige, deze) {
+    const a = attributenVan(vorige).map(x => x.toLowerCase());
+    const b = attributenVan(deze);
+    const bl = b.map(x => x.toLowerCase());
+    return {
+      erbij: b.filter(x => !a.includes(x.toLowerCase())),
+      weg: attributenVan(vorige).filter(x => !bl.includes(x.toLowerCase()))
+    };
+  }
+  function ombouwKost(vorige, deze) {
+    const { erbij, weg } = ombouw(vorige, deze);
+    return [...erbij, ...weg].reduce((s, x) => s + (GEWICHT[x.toLowerCase()] || 1), 0);
+  }
+
   return {
-    opslag, instelling, gekoppeld, isDemo, koppel, zoekLink, herken, speler, bronNaam, naamVan, datum,
-    lijst, laatsteLijst, bewaar, wijzig, training, wachtrij, el, registreer
+    opslag, instelling, gekoppeld, isDemo, koppel, zoekLink, herken, speler, bronNaam, bronVan, naamVan, datum,
+    lijst, laatsteLijst, bewaar, wijzig, training, wachtrij, el, registreer,
+    kopie, opToestel, vraagBlijvend, NIVEAUS, ATTRIBUTEN, attributenVan, ombouw, ombouwKost
   };
 })();

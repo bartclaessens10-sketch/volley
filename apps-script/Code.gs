@@ -18,8 +18,11 @@ const APP_ADRES = 'https://bartclaessens10-sketch.github.io/volley/';
 // Het adres van de web-app (Implementeren > Implementaties beheren > URL).
 // ScriptApp.getService().getUrl() geeft een intern adres dat niet werkt, daarom staat het hier.
 const WEBAPP_ADRES = 'https://script.google.com/macros/s/AKfycbwX2mFU0drX2cAXcvZ_Di-Bcq36wQt1z_epR2VRhzYMWFAg30hbbE3CP4bOlMK2aaAirQ/exec';
-const KOP_F = ['id', 'bewaard', 'bron', 'link', 'embed', 'naam', 'maker', 'beeld', 'verborgen', 'labels', 'sterren'];
+const KOP_F = ['id', 'bewaard', 'bron', 'link', 'embed', 'naam', 'maker', 'beeld', 'verborgen', 'labels', 'sterren',
+  'niveau', 'attributen', 'uitleg', 'uitbreidingen', 'nagekeken'];
 const KOP_T = ['id', 'gemaakt', 'naam', 'filmpjes'];
+// De eigen kopieen van de filmpjes staan in deze map in Barts Drive (zie tools/kopie.py).
+const KOPIE_MAP = 'Volley kopieën';
 
 function instellen() {
   const p = PropertiesService.getScriptProperties();
@@ -43,6 +46,11 @@ function doPost(e) {
   try { p = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { p = {}; }
   const sleutel = PropertiesService.getScriptProperties().getProperty('SLEUTEL');
   if (!sleutel || p.k !== sleutel) return json_({ ok: false, fout: 'sleutel' });
+
+  // Een kopie ophalen leest alleen: dat mag tegelijk met de rest, zonder op het slot te wachten.
+  if (p.a === 'haal') {
+    try { return json_(haal_(p.id)); } catch (err) { return json_({ ok: false, fout: String(err && err.message || err) }); }
+  }
 
   const slot = LockService.getScriptLock();
   slot.waitLock(20000);
@@ -110,17 +118,85 @@ function rijen_(naam, kop) {
 
 function isWaar_(v) { return String(v).toUpperCase() === 'TRUE'; }
 
+const lijstVan_ = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+
 function netjes_(r) {
   return {
     id: r.id, bewaard: r.bewaard, bron: r.bron, link: r.link, embed: r.embed,
     naam: r.naam, maker: r.maker, beeld: r.beeld, verborgen: isWaar_(r.verborgen),
-    labels: String(r.labels || '').split(',').map(x => x.trim()).filter(Boolean),
-    sterren: Math.max(0, Math.min(5, parseInt(r.sterren, 10) || 0))
+    labels: lijstVan_(r.labels),
+    sterren: Math.max(0, Math.min(5, parseInt(r.sterren, 10) || 0)),
+    niveau: Math.max(0, Math.min(3, parseInt(r.niveau, 10) || 0)),
+    attributen: lijstVan_(r.attributen),
+    uitleg: r.uitleg || '', uitbreidingen: r.uitbreidingen || '',
+    nagekeken: isWaar_(r.nagekeken)
   };
 }
 
 function filmpjes_() {
-  return rijen_('Filmpjes', KOP_F).map(netjes_).reverse(); // nieuwste eerst
+  const kopie = kopieen_();
+  return rijen_('Filmpjes', KOP_F).map(r => {
+    const f = netjes_(r);
+    f.kopie = kopie.has(f.id);
+    return f;
+  }).reverse(); // nieuwste eerst
+}
+
+// ---- de eigen kopieen ----
+
+function map_() {
+  const p = PropertiesService.getScriptProperties();
+  const id = p.getProperty('KOPIE_MAP_ID');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (err) { /* opnieuw zoeken */ } }
+  const it = DriveApp.getFoldersByName(KOPIE_MAP);
+  const m = it.hasNext() ? it.next() : DriveApp.createFolder(KOPIE_MAP);
+  p.setProperty('KOPIE_MAP_ID', m.getId());
+  return m;
+}
+
+// Welke filmpjes al een kopie hebben. Een minuut onthouden, want de app vraagt de lijst vaak.
+function kopieen_() {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('kopieen');
+  if (c) return new Set(JSON.parse(c));
+  const ids = [];
+  try {
+    const it = map_().getFiles();
+    while (it.hasNext()) {
+      const n = it.next().getName();
+      if (/\.mp4$/i.test(n)) ids.push(n.replace(/\.mp4$/i, ''));
+    }
+  } catch (err) { return new Set(); }
+  cache.put('kopieen', JSON.stringify(ids), 60);
+  return new Set(ids);
+}
+
+function haal_(id) {
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(id || ''))) throw new Error('geen-id');
+  const it = map_().getFilesByName(id + '.mp4');
+  if (!it.hasNext()) return { ok: false, fout: 'nog-geen-kopie' };
+  const b = it.next().getBlob();
+  return { ok: true, id: id, type: 'video/mp4', data: Utilities.base64Encode(b.getBytes()) };
+}
+
+// Zet een briefje <id>.link in de map; tools/kopie.py op Barts computer maakt er een kopie van.
+function vraagKopie_(id, link) {
+  try { map_().createFile(id + '.link', link + '\n', MimeType.PLAIN_TEXT); } catch (err) { /* later opnieuw met kopieWachtrij */ }
+}
+
+// Met de hand uit te voeren: een briefje voor elk filmpje zonder kopie.
+function kopieWachtrij() {
+  const m = map_();
+  const namen = new Set();
+  const it = m.getFiles();
+  while (it.hasNext()) namen.add(it.next().getName());
+  let n = 0;
+  rijen_('Filmpjes', KOP_F).forEach(r => {
+    if (!r.link || namen.has(r.id + '.mp4') || namen.has(r.id + '.link')) return;
+    m.createFile(r.id + '.link', r.link + '\n', MimeType.PLAIN_TEXT);
+    n++;
+  });
+  Logger.log(n + ' briefjes gezet in ' + m.getName());
 }
 
 function laatsteTraining_() {
@@ -153,9 +229,11 @@ function bewaar_(tekst, link) {
     bewaard: new Date().toISOString(),
     bron: info.bron, link: info.link, embed: info.embed || '',
     naam: info.naam || '', maker: info.maker || '', beeld: info.beeld || '',
-    verborgen: 'FALSE', labels: '', sterren: ''
+    verborgen: 'FALSE', labels: '', sterren: '',
+    niveau: '', attributen: '', uitleg: '', uitbreidingen: '', nagekeken: ''
   };
   sh.appendRow(KOP_F.map(k => rij[k]));
+  vraagKopie_(rij.id, rij.link);
   return netjes_(rij);
 }
 
@@ -208,6 +286,7 @@ function herken_(link) {
     } catch (err) { /* zonder titel */ }
     return uit;
   }
+  if (/(facebook\.com|fb\.watch)/i.test(link)) return { bron: 'facebook', embed: '', link: zonderVraag_(link) };
   return { bron: 'link', embed: '', link: link };
 }
 
@@ -256,6 +335,25 @@ function wijzig_(id, velden) {
   if ('verborgen' in velden) {
     r.verborgen = velden.verborgen ? 'TRUE' : 'FALSE';
     sh.getRange(r._rij, KOP_F.indexOf('verborgen') + 1).setValue(r.verborgen);
+  }
+  if ('niveau' in velden) {
+    const n = Math.max(0, Math.min(3, Math.round(Number(velden.niveau) || 0)));
+    r.niveau = n ? String(n) : '';
+    sh.getRange(r._rij, KOP_F.indexOf('niveau') + 1).setValue(r.niveau);
+  }
+  if ('attributen' in velden) {
+    const l = Array.isArray(velden.attributen) ? velden.attributen : String(velden.attributen || '').split(',');
+    r.attributen = l.map(x => String(x).replace(/,/g, ' ').trim().slice(0, 30)).filter(Boolean).slice(0, 12).join(',');
+    sh.getRange(r._rij, KOP_F.indexOf('attributen') + 1).setValue(r.attributen);
+  }
+  ['uitleg', 'uitbreidingen'].forEach(k => {
+    if (!(k in velden)) return;
+    r[k] = String(velden[k] || '').slice(0, 2000);
+    sh.getRange(r._rij, KOP_F.indexOf(k) + 1).setValue(r[k]);
+  });
+  if ('nagekeken' in velden) {
+    r.nagekeken = velden.nagekeken ? 'TRUE' : 'FALSE';
+    sh.getRange(r._rij, KOP_F.indexOf('nagekeken') + 1).setValue(r.nagekeken);
   }
   return netjes_(r);
 }
