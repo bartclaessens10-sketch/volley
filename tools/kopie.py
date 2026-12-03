@@ -36,6 +36,11 @@ STIL = '--stil' in sys.argv
 
 FORMAAT = 'best[ext=mp4][height<=720]/best[height<=720]/best'
 
+# De geplande taak start dit met pythonw (zonder venster). Voor yt-dlp en pip gebruiken we gewoon
+# python, en geen enkel hulpprogramma mag een zwart venster openen.
+PY = sys.executable[:-5] + '.exe' if sys.executable.lower().endswith('pythonw.exe') else sys.executable
+ZONDER_VENSTER = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
 
 def log(tekst):
     regel = f'{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {tekst}'
@@ -56,9 +61,10 @@ def neem_slot():
 
 
 def ytdlp(link, tmp):
-    cmd = [sys.executable, '-m', 'yt_dlp', '--no-playlist', '--quiet', '--no-warnings',
+    cmd = [PY, '-m', 'yt_dlp', '--no-playlist', '--quiet', '--no-warnings',
            '--no-progress', '-f', FORMAAT, '--write-info-json', '-o', str(tmp / 'bron.%(ext)s'), link]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600,
+                       creationflags=ZONDER_VENSTER)
     bestanden = [p for p in tmp.iterdir() if p.name.startswith('bron.') and not p.name.endswith('.json')]
     if r.returncode != 0 or not bestanden:
         raise RuntimeError((r.stderr or r.stdout or 'onbekende fout').strip().splitlines()[-1][:300])
@@ -83,8 +89,8 @@ def werk_ytdlp_bij():
         return False
     _bijgewerkt = True
     log('yt-dlp bijwerken')
-    r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-U', '--quiet', 'yt-dlp'],
-                       capture_output=True, text=True, timeout=300)
+    r = subprocess.run([PY, '-m', 'pip', 'install', '-U', '--quiet', 'yt-dlp'],
+                       capture_output=True, text=True, timeout=300, creationflags=ZONDER_VENSTER)
     return r.returncode == 0
 
 
@@ -93,7 +99,8 @@ def verklein(bron, doel):
     cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-i', str(bron), '-vf', schaal,
            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p',
            '-c:a', 'aac', '-b:a', '64k', '-ac', '2', '-movflags', '+faststart', str(doel)]
-    r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=900)
+    r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=900,
+                       creationflags=ZONDER_VENSTER)
     if r.returncode != 0 or not doel.exists() or doel.stat().st_size < 10_000:
         raise RuntimeError('ffmpeg: ' + (r.stderr or 'geen bestand').strip()[-300:])
 
